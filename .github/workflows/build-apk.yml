@@ -27,8 +27,33 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build MHAT APK
+      - name: Extract Android source ZIP
         run: |
+          mkdir -p "$RUNNER_TEMP/mhat-source"
+
+          unzip -q ".github/workflows/MHAT_APK_HUB_Hybrid2_Source.zip" \
+            -d "$RUNNER_TEMP/mhat-source"
+
+      - name: Find Android project
+        run: |
+          SETTINGS_FILE=$(find "$RUNNER_TEMP/mhat-source" \
+            -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            -print -quit)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Gradle settings file not found in ZIP"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found: $PROJECT_DIR"
+
+      - name: Build Debug APK
+        run: |
+          cd "$PROJECT_DIR"
+
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             ./gradlew --no-daemon assembleDebug
@@ -36,16 +61,23 @@ jobs:
             gradle --no-daemon assembleDebug
           fi
 
-      - name: Check APK
+      - name: Locate APK
         run: |
-          echo "Checking generated APK..."
-          find . -type f -name "*.apk"
+          APK=$(find "$PROJECT_DIR" \
+            -type f -path "*/build/outputs/apk/debug/*.apk" \
+            -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+          cp "$APK" "$GITHUB_WORKSPACE/MHAT-APK-HUB-debug.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MHAT-APK-HUB-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: MHAT-APK-HUB-debug.apk
           if-no-files-found: error
-
 

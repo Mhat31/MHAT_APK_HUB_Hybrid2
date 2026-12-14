@@ -1,6 +1,3 @@
-
-          
-
 name: Build MHAT APK HUB
 
 on:
@@ -10,18 +7,9 @@ on:
       - main
       - master
 
-# Prevent multiple builds from running simultaneously
-concurrency:
-  group: mhat-apk-build
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
 
     steps:
       - name: Checkout source
@@ -31,99 +19,45 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35
+        run: |
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
-          cache-read-only: false
-
-      - name: Extract Android source ZIP
-        run: |
-          mkdir -p "$RUNNER_TEMP/mhat-source"
-
-          unzip -q ".github/workflows/MHAT_APK_HUB_Hybrid2_Source.zip" \
-            -d "$RUNNER_TEMP/mhat-source"
+          gradle-version: '8.9'
 
       - name: Find Android project
-        shell: bash
         run: |
-          SETTINGS_FILE=$(find "$RUNNER_TEMP/mhat-source" \
-            -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
-            -print -quit)
+          PROJECT_DIR=$(find . -name settings.gradle.kts \
+            -not -path '*/.gradle/*' \
+            -print -quit | xargs dirname)
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: Gradle settings file not found in ZIP"
+          if [ -z "$PROJECT_DIR" ] || \
+             [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "Android project not found!"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "Found project: $PROJECT_DIR"
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Android project found: $PROJECT_DIR"
-
-      - name: Build Debug APK (with automatic retries)
-        shell: bash
+      - name: Build Debug APK
         run: |
-          cd "$PROJECT_DIR"
-
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            GRADLE="./gradlew"
-          else
-            GRADLE="gradle"
-          fi
-
-          for attempt in 1 2 3 4; do
-            echo "================================"
-            echo "BUILD ATTEMPT $attempt OF 4"
-            echo "================================"
-
-            if $GRADLE --no-daemon \
-              --max-workers=2 \
-              --stacktrace \
-              assembleDebug; then
-
-              echo "BUILD SUCCESSFUL!"
-              exit 0
-            fi
-
-            if [ "$attempt" -lt 4 ]; then
-              WAIT=$((attempt * 30))
-              echo "Build failed. Retrying in $WAIT seconds..."
-              sleep "$WAIT"
-            fi
-          done
-
-          echo "ERROR: Build failed after 4 attempts"
-          exit 1
-
-      - name: Locate APK
-        shell: bash
-        run: |
-          APK=$(find "$PROJECT_DIR" \
-            -type f \
-            -path "*/build/outputs/apk/debug/*.apk" \
-            -print -quit)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated"
-            exit 1
-          fi
-
-          cp "$APK" "$GITHUB_WORKSPACE/MHAT-APK-HUB-debug.apk"
-
-          echo "APK successfully located!"
+          gradle --no-daemon \
+            -p "$PROJECT_DIR" \
+            assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MHAT-APK-HUB-debug
-          path: MHAT-APK-HUB-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
-
-
-
-

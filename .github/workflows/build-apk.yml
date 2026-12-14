@@ -1,4 +1,6 @@
 
+          
+
 name: Build MHAT APK HUB
 
 on:
@@ -8,9 +10,18 @@ on:
       - main
       - master
 
+# Prevent multiple builds from running simultaneously
+concurrency:
+  group: mhat-apk-build
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout source
@@ -26,6 +37,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+          cache-read-only: false
 
       - name: Extract Android source ZIP
         run: |
@@ -35,6 +47,7 @@ jobs:
             -d "$RUNNER_TEMP/mhat-source"
 
       - name: Find Android project
+        shell: bash
         run: |
           SETTINGS_FILE=$(find "$RUNNER_TEMP/mhat-source" \
             -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
@@ -50,21 +63,48 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Android project found: $PROJECT_DIR"
 
-      - name: Build Debug APK
+      - name: Build Debug APK (with automatic retries)
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
 
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew --no-daemon assembleDebug
+            GRADLE="./gradlew"
           else
-            gradle --no-daemon assembleDebug
+            GRADLE="gradle"
           fi
 
+          for attempt in 1 2 3 4; do
+            echo "================================"
+            echo "BUILD ATTEMPT $attempt OF 4"
+            echo "================================"
+
+            if $GRADLE --no-daemon \
+              --max-workers=2 \
+              --stacktrace \
+              assembleDebug; then
+
+              echo "BUILD SUCCESSFUL!"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 4 ]; then
+              WAIT=$((attempt * 30))
+              echo "Build failed. Retrying in $WAIT seconds..."
+              sleep "$WAIT"
+            fi
+          done
+
+          echo "ERROR: Build failed after 4 attempts"
+          exit 1
+
       - name: Locate APK
+        shell: bash
         run: |
           APK=$(find "$PROJECT_DIR" \
-            -type f -path "*/build/outputs/apk/debug/*.apk" \
+            -type f \
+            -path "*/build/outputs/apk/debug/*.apk" \
             -print -quit)
 
           if [ -z "$APK" ]; then
@@ -74,10 +114,13 @@ jobs:
 
           cp "$APK" "$GITHUB_WORKSPACE/MHAT-APK-HUB-debug.apk"
 
+          echo "APK successfully located!"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MHAT-APK-HUB-debug
           path: MHAT-APK-HUB-debug.apk
           if-no-files-found: error
+          retention-days: 14
 

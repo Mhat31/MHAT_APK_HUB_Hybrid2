@@ -27,27 +27,28 @@ jobs:
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
 
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager -print -quit)
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found!"
-            find "$ANDROID_HOME" -maxdepth 5 -type f \
-              -name sdkmanager
-            exit 1
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+              -type f -name sdkmanager -print -quit)
           fi
 
-          chmod +x "$SDKMANAGER"
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "Executable sdkmanager not found!"
+            exit 1
+          fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
-          echo "Found SDK Manager: $SDKMANAGER"
+          echo "SDK Manager found successfully!"
 
       - name: Accept Android Licenses
         shell: bash
         run: |
-          yes | "$SDKMANAGER" --licenses || true
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
 
       - name: Install Android SDK Packages
         run: |
@@ -78,7 +79,7 @@ jobs:
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found: $PROJECT_DIR"
+          echo "Found project: $PROJECT_DIR"
 
       - name: Build Debug APK
         run: |

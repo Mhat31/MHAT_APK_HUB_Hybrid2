@@ -129,6 +129,8 @@ jobs:
 
       # 8. Build APK
       - name: Build Debug APK
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
           gradle --no-daemon \
             -p "$PROJECT_DIR" \

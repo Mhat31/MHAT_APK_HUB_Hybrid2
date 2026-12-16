@@ -32,7 +32,6 @@ jobs:
         shell: bash
         run: |
           set -e
-
           echo "ANDROID_HOME=$ANDROID_HOME"
 
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -97,7 +96,6 @@ jobs:
             -print -quit | xargs -r dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
-
             echo "Searching for fixed source ZIP..."
 
             ZIP_FILE=$(find . -type f \
@@ -127,7 +125,6 @@ jobs:
             fi
 
             echo "Using source: $ZIP_FILE"
-
             unzip -q "$ZIP_FILE" -d "$SOURCE_DIR"
 
             PROJECT_DIR=$(find "$SOURCE_DIR" -type f \
@@ -152,23 +149,33 @@ jobs:
           echo "ANDROID PROJECT FOUND!"
           echo "$PROJECT_DIR"
 
-      # 8. Verify YouTube API secret
-      - name: Verify YouTube API Key
+      # 8. Verify API Secrets
+      - name: Verify API Secrets
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         shell: bash
         run: |
+          set -e
+
           if [ -z "$YOUTUBE_API_KEY" ]; then
-            echo "ERROR: YOUTUBE_API_KEY secret is missing!"
+            echo "ERROR: YOUTUBE_API_KEY is missing!"
+            exit 1
+          fi
+
+          if [ -z "$JAMENDO_CLIENT_ID" ]; then
+            echo "ERROR: JAMENDO_CLIENT_ID is missing!"
             exit 1
           fi
 
           echo "YouTube API key detected."
+          echo "Jamendo Client ID detected."
 
       # 9. Build Android APK
       - name: Build Debug APK
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         shell: bash
         run: |
           set -e
@@ -186,6 +193,8 @@ jobs:
       - name: Verify APK Output
         shell: bash
         run: |
+          set -e
+
           APK_PATH="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK_PATH" ]; then

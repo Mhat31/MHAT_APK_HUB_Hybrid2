@@ -31,26 +31,66 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      # 4. Accept Android licenses
-      - name: Accept Android Licenses
+      # 4. Locate SDK Manager
+      - name: Locate Android SDK Manager
         shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          set -e
 
-      # 5. Install Android SDK packages
-      - name: Install Android SDK
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+              -type f -name sdkmanager -print -quit)
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: SDK Manager not found!"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "SDK Manager found!"
+
+      # 5. Accept Android SDK Licenses
+      - name: Accept Android SDK Licenses
+        shell: bash
         run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
+          set -e
 
-      # 6. Setup Gradle
+          echo "Accepting Android SDK licenses..."
+
+          set +o pipefail
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses
+          set -o pipefail
+
+          echo "Android SDK license acceptance completed."
+
+      # 6. Install Android SDK Packages
+      - name: Install Android SDK Packages
+        shell: bash
+        run: |
+          set -e
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            --install "platform-tools"
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            --install "platforms;android-35"
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            --install "build-tools;35.0.0"
+
+          echo "Android SDK packages installed!"
+
+      # 7. Setup Gradle
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 7. Find Android Project
+      # 8. Find Android Project
       - name: Find Android Project
         shell: bash
         run: |
@@ -59,6 +99,7 @@ jobs:
           PROJECT_DIR=$(find . -type f \
             \( -name settings.gradle.kts -o -name settings.gradle \) \
             -not -path '*/.git/*' \
+            -not -path '*/.gradle/*' \
             -print -quit | xargs -r dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
@@ -66,10 +107,16 @@ jobs:
             exit 1
           fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found project: $PROJECT_DIR"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && \
+             [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: App Gradle file not found!"
+            exit 1
+          fi
 
-      # 8. Verify Secrets
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found: $PROJECT_DIR"
+
+      # 9. Verify GitHub Secrets
       - name: Verify GitHub Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -91,7 +138,7 @@ jobs:
 
           echo "All required secrets detected."
 
-      # 9. Decode Private Keystore
+      # 10. Decode Private Keystore
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -101,7 +148,8 @@ jobs:
 
           KEYSTORE_PATH="$RUNNER_TEMP/mhat-release.jks"
 
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode \
+            > "$KEYSTORE_PATH"
 
           if [ ! -s "$KEYSTORE_PATH" ]; then
             echo "ERROR: Keystore decoding failed!"
@@ -112,7 +160,7 @@ jobs:
 
           echo "Release keystore ready."
 
-      # 10. Build Signed Release APK
+      # 11. Build Signed Release APK
       - name: Build Signed Release APK
         env:
           KEYSTORE_FILE: ${{ env.KEYSTORE_FILE }}
@@ -125,6 +173,8 @@ jobs:
         run: |
           set -e
 
+          echo "Building MHAT APK HUB Signed Release..."
+
           gradle --no-daemon \
             --stacktrace \
             -p "$PROJECT_DIR" \
@@ -132,7 +182,7 @@ jobs:
 
           echo "SIGNED RELEASE BUILD COMPLETED!"
 
-      # 11. Verify APK
+      # 12. Verify APK
       - name: Verify Signed APK
         shell: bash
         run: |
@@ -151,14 +201,15 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
             --verbose "$APK_PATH"
 
-          echo "APK signature verified!"
+          echo "APK signature verified successfully!"
+
           ls -lh "$APK_PATH"
 
-      # 12. Upload Signed APK
+      # 13. Upload Signed Release APK
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: MHAT-APK-HUB-v1.2-SIGNED-RELEASE
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          path: '**/app/build/outputs/apk/release/*.apk'
           if-no-files-found: error
           retention-days: 30

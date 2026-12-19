@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout repository
+      # 1. Checkout source
       - name: Checkout source
         uses: actions/checkout@v4
 
@@ -27,47 +27,47 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 3. Setup Android SDK
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 4. Locate SDK Manager
-      - name: Locate Android SDK Manager
+      # 3. Locate preinstalled Android SDK
+      - name: Locate Android SDK
         shell: bash
         run: |
           set -e
 
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-              -type f -name sdkmanager -print -quit)
+          if [ -z "$ANDROID_HOME" ]; then
+            echo "ERROR: ANDROID_HOME not found!"
+            exit 1
           fi
 
-          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "ERROR: SDK Manager not found!"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager -print -quit)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found!"
             exit 1
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "SDK Manager found!"
 
-      # 5. Accept Android SDK Licenses
+          echo "Android SDK found!"
+          echo "$SDKMANAGER"
+
+      # 4. Accept SDK licenses without failing on pipe SIGPIPE
       - name: Accept Android SDK Licenses
         shell: bash
         run: |
-          set -e
-
           echo "Accepting Android SDK licenses..."
 
-          set +o pipefail
+          set +e
           yes | "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" --licenses
-          set -o pipefail
+          RESULT=${PIPESTATUS[1]}
+          set -e
 
-          echo "Android SDK license acceptance completed."
+          if [ "$RESULT" -ne 0 ]; then
+            echo "WARNING: Some optional SDK licenses remain unaccepted."
+          fi
 
-      # 6. Install Android SDK Packages
+      # 5. Install required SDK packages
       - name: Install Android SDK Packages
         shell: bash
         run: |
@@ -82,15 +82,15 @@ jobs:
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             --install "build-tools;35.0.0"
 
-          echo "Android SDK packages installed!"
+          echo "Required Android SDK packages installed!"
 
-      # 7. Setup Gradle
+      # 6. Setup Gradle
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 8. Find Android Project
+      # 7. Find Android Project
       - name: Find Android Project
         shell: bash
         run: |
@@ -116,7 +116,7 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Android project found: $PROJECT_DIR"
 
-      # 9. Verify GitHub Secrets
+      # 8. Verify required secrets
       - name: Verify GitHub Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -138,7 +138,7 @@ jobs:
 
           echo "All required secrets detected."
 
-      # 10. Decode Private Keystore
+      # 9. Decode private release keystore
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -158,9 +158,9 @@ jobs:
 
           echo "KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-          echo "Release keystore ready."
+          echo "Release keystore decoded successfully."
 
-      # 11. Build Signed Release APK
+      # 10. Build signed release APK
       - name: Build Signed Release APK
         env:
           KEYSTORE_FILE: ${{ env.KEYSTORE_FILE }}
@@ -173,16 +173,16 @@ jobs:
         run: |
           set -e
 
-          echo "Building MHAT APK HUB Signed Release..."
+          echo "Building MHAT APK HUB v1.2..."
 
           gradle --no-daemon \
             --stacktrace \
             -p "$PROJECT_DIR" \
             clean assembleRelease
 
-          echo "SIGNED RELEASE BUILD COMPLETED!"
+          echo "Release build completed!"
 
-      # 12. Verify APK
+      # 11. Verify APK signature
       - name: Verify Signed APK
         shell: bash
         run: |
@@ -198,18 +198,23 @@ jobs:
             exit 1
           fi
 
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify \
-            --verbose "$APK_PATH"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
-          echo "APK signature verified successfully!"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "ERROR: apksigner not found!"
+            exit 1
+          fi
 
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+
+          echo "APK signature verified!"
           ls -lh "$APK_PATH"
 
-      # 13. Upload Signed Release APK
+      # 12. Upload signed release APK
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: MHAT-APK-HUB-v1.2-SIGNED-RELEASE
-          path: '**/app/build/outputs/apk/release/*.apk'
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30

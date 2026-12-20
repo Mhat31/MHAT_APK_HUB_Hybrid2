@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout source
+      # 1. Checkout repository
       - name: Checkout source
         uses: actions/checkout@v4
 
@@ -27,13 +27,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 3. Locate preinstalled Android SDK
+      # 3. Locate Android SDK
       - name: Locate Android SDK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          if [ -z "$ANDROID_HOME" ]; then
+          if [ -z "${ANDROID_HOME:-}" ]; then
             echo "ERROR: ANDROID_HOME not found!"
             exit 1
           fi
@@ -47,31 +47,22 @@ jobs:
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "Android SDK found: $SDKMANAGER"
 
-          echo "Android SDK found!"
-          echo "$SDKMANAGER"
-
-      # 4. Accept SDK licenses without failing on pipe SIGPIPE
+      # 4. Accept Android SDK licenses
       - name: Accept Android SDK Licenses
         shell: bash
         run: |
-          echo "Accepting Android SDK licenses..."
-
           set +e
           yes | "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" --licenses
-          RESULT=${PIPESTATUS[1]}
           set -e
-
-          if [ "$RESULT" -ne 0 ]; then
-            echo "WARNING: Some optional SDK licenses remain unaccepted."
-          fi
 
       # 5. Install required SDK packages
       - name: Install Android SDK Packages
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             --install "platform-tools"
@@ -82,30 +73,48 @@ jobs:
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             --install "build-tools;35.0.0"
 
-          echo "Required Android SDK packages installed!"
-
       # 6. Setup Gradle
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 7. Find Android Project
-      - name: Find Android Project
+      # 7. Extract ZIP and find Android project
+      - name: Extract ZIP and Find Android Project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          PROJECT_DIR=$(find . -type f \
-            \( -name settings.gradle.kts -o -name settings.gradle \) \
-            -not -path '*/.git/*' \
-            -not -path '*/.gradle/*' \
-            -print -quit | xargs -r dirname)
+          SOURCE_DIR="$RUNNER_TEMP/mhat-source"
+          mkdir -p "$SOURCE_DIR"
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android project not found!"
+          ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
+            -maxdepth 3 -type f \
+            -iname '*MHAT*Source*.zip' \
+            -print -quit)"
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: MHAT source ZIP not found!"
+            find "$GITHUB_WORKSPACE" -maxdepth 3 -type f
             exit 1
           fi
+
+          echo "Found ZIP: $ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d "$SOURCE_DIR"
+
+          SETTINGS_FILE="$(find "$SOURCE_DIR" \
+            -type f \
+            \( -name settings.gradle.kts -o -name settings.gradle \) \
+            -not -path '*/.gradle/*' \
+            -print -quit)"
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Gradle settings file not found!"
+            find "$SOURCE_DIR" -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
 
           if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && \
              [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
@@ -116,7 +125,7 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Android project found: $PROJECT_DIR"
 
-      # 8. Verify required secrets
+      # 8. Verify GitHub Secrets
       - name: Verify GitHub Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -127,7 +136,7 @@ jobs:
           JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD YOUTUBE_API_KEY JAMENDO_CLIENT_ID; do
             if [ -z "${!name}" ]; then
@@ -138,32 +147,30 @@ jobs:
 
           echo "All required secrets detected."
 
-      # 9. Decode private release keystore
+      # 9. Decode release keystore
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           KEYSTORE_PATH="$RUNNER_TEMP/mhat-release.jks"
 
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode \
-            > "$KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | \
+            base64 --decode > "$KEYSTORE_PATH"
 
           if [ ! -s "$KEYSTORE_PATH" ]; then
             echo "ERROR: Keystore decoding failed!"
             exit 1
           fi
 
-          echo "KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "Release keystore decoded successfully."
 
       # 10. Build signed release APK
       - name: Build Signed Release APK
         env:
-          KEYSTORE_FILE: ${{ env.KEYSTORE_FILE }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -171,7 +178,7 @@ jobs:
           JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           echo "Building MHAT APK HUB v1.2..."
 
@@ -186,7 +193,7 @@ jobs:
       - name: Verify Signed APK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           APK_DIR="$PROJECT_DIR/app/build/outputs/apk/release"
 
